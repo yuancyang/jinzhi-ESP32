@@ -174,4 +174,33 @@ static const int DEBUG_REFRESH_MIN = 1;  // 1 minute for debugging
 #define VOCAB_REVIEW_BUILD 0
 #endif
 
+// ── Mistake Book Mode ───────────────────────────────────────
+#ifndef MISTAKE_BUILD
+#define MISTAKE_BUILD 0
+#endif
+
+// ── Mistake Book Button Pins ────────────────────────────────
+// 定义错题本专用按键引脚（根据实际硬件连接修改）
+// ESP32-C3 可用 GPIO: 5, 8, 10-20（避开已使用的 0,1,2,3,4,6,7,9,10）
+#if MISTAKE_BUILD
+#ifndef PIN_MISTAKE_NEXT
+#define PIN_MISTAKE_NEXT     8   // 下一题
+#endif
+#ifndef PIN_MISTAKE_PREV
+#define PIN_MISTAKE_PREV     5   // 上一题
+#endif
+#ifndef PIN_MISTAKE_ANSWER
+#define PIN_MISTAKE_ANSWER   11  // 显示答案
+#endif
+#ifndef PIN_MISTAKE_SCROLL
+#define PIN_MISTAKE_SCROLL   12  // 滚动/确认
+#endif
+
+// 按键时序定义（毫秒）
+#define MISTAKE_SHORT_PRESS_MS   50   // 最小短按时长（防抖）
+#define MISTAKE_LONG_PRESS_MS    2000 // 长按时长
+#define MISTAKE_ENTER_HOLD_MS    1500 // 进入错题本模式
+#define MISTAKE_EXIT_HOLD_MS     3000 // 退出错题本模式
+#endif
+
 #endif // INKSIGHT_CONFIG_H

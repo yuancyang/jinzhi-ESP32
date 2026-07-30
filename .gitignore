@@ -271,6 +271,8 @@ paper/*
 .superpowers/*
 .playwright-cli/*
 scripts/*
+!scripts/mistake_ble_gui.py
+!scripts/requirements-mistake-gui.txt
 docs/mobile-app-design.md
 
 inksight_tech/

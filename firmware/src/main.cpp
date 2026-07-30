@@ -33,6 +33,118 @@
 #include "offline_cache.h"
 #endif
 
+#if MISTAKE_BUILD
+#include "ble.h"
+#include "mistake_storage.h"
+#include "mistake_mode.h"
+
+// ── BLE 接收回调 ───────────────────────────────────────────────────────
+// 当通过 BLE 接收到完整的错题数据包时调用
+static void onMistakeReceived(const uint8_t *data, size_t len) {
+    Serial.printf("[MAIN] Received mistake data: %d bytes\n", len);
+
+    // 验证数据包头部
+    if (len < sizeof(MistakeHeader)) {
+        Serial.println("[MAIN] Packet too small, ignoring");
+        bleSend("ERROR:PACKET_TOO_SMALL");
+        return;
+    }
+
+    // 解析头部
+    MistakeItem item{};
+    memcpy(&item.header, data, sizeof(MistakeHeader));
+
+    // 验证 Magic
+    if (memcmp(item.header.magic, "IMS1", 4) != 0) {
+        Serial.printf("[MAIN] Invalid magic: %.4s\n", item.header.magic);
+        bleSend("ERROR:INVALID_MAGIC");
+        return;
+    }
+
+    const size_t expectedLen = sizeof(MistakeHeader) +
+                               item.header.c_len +
+                               item.header.q_size +
+                               item.header.a_size;
+    if (item.header.w != W || item.header.h != H ||
+        item.header.q_size != IMG_BUF_LEN || len != expectedLen) {
+        Serial.printf("[MAIN] Invalid packet: got %d, expected %d, image %dx%d/%d\n",
+                      len, expectedLen, item.header.w, item.header.h,
+                      item.header.q_size);
+        bleSend("ERROR:INVALID_PACKET");
+        return;
+    }
+
+    Serial.printf("[MAIN] Mistake header: %dx%d, Q:%d bytes, A:%d bytes\n",
+                 item.header.w, item.header.h, item.header.q_size, item.header.a_size);
+
+    // 计算数据偏移
+    size_t offset = sizeof(MistakeHeader);
+
+    // 读取分类名称
+    if (item.header.c_len > 0) {
+        char *cBuf = new char[item.header.c_len + 1];
+        memcpy(cBuf, data + offset, item.header.c_len);
+        cBuf[item.header.c_len] = '\0';
+        item.category = String(cBuf);
+        delete[] cBuf;
+        offset += item.header.c_len;
+    }
+
+    // 读取题目图片
+    if (item.header.q_size > 0 && offset + item.header.q_size <= len) {
+        item.q_image = new uint8_t[item.header.q_size];
+        item.q_image_len = item.header.q_size;
+        memcpy(item.q_image, data + offset, item.header.q_size);
+        offset += item.header.q_size;
+    }
+
+    // 读取答案图片
+    if (item.header.a_size > 0 && offset + item.header.a_size <= len) {
+        item.a_image = new uint8_t[item.header.a_size];
+        item.a_image_len = item.header.a_size;
+        memcpy(item.a_image, data + offset, item.header.a_size);
+        offset += item.header.a_size;
+    }
+
+    // 保存错题
+    int id = mistakeSave(item);
+
+    // 释放内存
+    if (item.q_image) delete[] item.q_image;
+    if (item.a_image) delete[] item.a_image;
+
+    if (id > 0) {
+        Serial.printf("[MAIN] Saved mistake with ID: %d\n", id);
+
+        // 每次推送后切换到刚保存的最后一道题，而不是重画旧索引。
+        if (mistakeModeShowLatest()) {
+            bleSend(String("DISPLAYED:") + id);
+        } else {
+            bleSend("ERROR:DISPLAY_FAILED");
+        }
+    } else {
+        Serial.println("[MAIN] Failed to save mistake");
+        bleSend("ERROR:SAVE_FAILED");
+    }
+}
+
+static void removeCorruptMistakes() {
+    for (int i = mistakeGetCount() - 1; i >= 0; --i) {
+        const MistakeIndex *index = mistakeGetIndex();
+        const int id = index->items[i].id;
+        MistakeItem probe{};
+        if (!mistakeLoadByIndex(i, probe)) {
+            Serial.printf("[MAIN] Removing corrupt mistake ID: %d\n", id);
+            mistakeDelete(id);
+            continue;
+        }
+        delete[] probe.q_image;
+        delete[] probe.a_image;
+    }
+}
+
+#endif
+
 // ── Shared framebuffers (referenced by other modules via extern) ──
 uint8_t imgBuf[IMG_BUF_LEN];
 #if EPD_BPP >= 2
@@ -89,6 +201,9 @@ enum class DeviceState : uint8_t {
     REFRESHING,
     SLEEPING,
     ERROR,
+#if MISTAKE_BUILD
+    MISTAKE_MODE,  // 错题本模式
+#endif
 };
 
 enum class WakeupReason : uint8_t {
@@ -1040,6 +1155,67 @@ void setup() {
 
     loadConfig();
 
+#if MISTAKE_BUILD
+    // 错题本模式初始化
+    Serial.println("=== InkSight Mistake Book ===");
+
+    // 初始化存储
+    if (!mistakeStorageInit()) {
+        Serial.println("Failed to initialize mistake storage");
+        showError("STORAGE ERROR");
+        delay(5000);
+        enterDeepSleep(60);
+        return;
+    }
+
+    // 丢弃被中断的 BLE 传输留下的截断文件，避免显示未初始化内存。
+    removeCorruptMistakes();
+
+    // 暂时禁用默认错题创建，避免除零错误
+    // TODO: 修复 createMistakeImage 或 drawText 的除零问题后再启用
+    // mistakeSeedDefaultsIfEmpty();
+    Serial.println("[MAIN] Skipping default mistake seeding");
+
+    // 初始化 BLE
+    bleInit();
+    bleSetMistakeCallback(onMistakeReceived);
+    bleStartAdvertising();
+
+    // 初始化错题本模式
+    mistakeModeInit();
+
+    // 配置错题本按键
+    pinMode(PIN_MISTAKE_NEXT, INPUT_PULLUP);
+    pinMode(PIN_MISTAKE_PREV, INPUT_PULLUP);
+    pinMode(PIN_MISTAKE_ANSWER, INPUT_PULLUP);
+    pinMode(PIN_MISTAKE_SCROLL, INPUT_PULLUP);
+
+    Serial.printf("Mistake storage ready: %d items\n", mistakeGetCount());
+
+    // 检查是否需要进入配置模式（长按配置键）
+    bool mistakeForcePortal = false;
+    if (digitalRead(PIN_CFG_BTN) == LOW) {
+        delay(400);
+        mistakeForcePortal = (digitalRead(PIN_CFG_BTN) == LOW);
+    }
+
+    // 如果有错题，直接进入错题本模式
+    if (mistakeGetCount() > 0 && !mistakeForcePortal) {
+        mistakeModeEnter();
+        ctx.state = DeviceState::MISTAKE_MODE;
+        ctx.setupDoneAt = millis();
+        Serial.println("Entered mistake mode");
+        return;
+    } else {
+        // 没有错题时显示可被内置 ASCII 字库渲染的 BLE 等待页。
+        bleStartAdvertising();
+        showDiagnostic("MISTAKE BOOK", "BLE READY", "SCAN DEVICE:", "InkSight-Mistake");
+        ctx.state = DeviceState::MISTAKE_MODE;
+        ctx.setupDoneAt = millis();
+        return;
+    }
+#endif
+
     bool forcePortal = false;
     if (digitalRead(PIN_CFG_BTN) == LOW) {
         delay(400);
@@ -1225,6 +1401,18 @@ void loop() {
         delay(5);
         return;
     }
+
+#if MISTAKE_BUILD
+    // 错题本模式处理
+    if (ctx.state == DeviceState::MISTAKE_MODE) {
+        checkConfigButton();  // 检查配置键（长按退出）
+        checkMistakeButtons();  // 检查错题本按键
+        bleLoop();  // 处理 BLE 事件
+        mistakeModeLoop();  // 错题本模式循环
+        delay(10);
+        return;
+    }
+#endif
 
     checkConfigButton();
     checkAiChatButton();

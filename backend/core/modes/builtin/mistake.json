@@ -1,0 +1,108 @@
+{
+  "mode_id": "MISTAKE_BOOK",
+  "display_name": "错题本",
+  "icon": "book",
+  "cacheable": true,
+  "description": "随机练习一道错题，包含题目、选项和详细解析",
+  "content": {
+    "type": "static",
+    "static_data": {
+      "question": "下列哪个是质数？",
+      "options": ["A. 4", "B. 6", "C. 7", "D. 9"],
+      "answer": "C",
+      "explanation": "质数是只能被1和它本身整除的数。7是质数，4=2×2, 6=2×3, 9=3×3都不是质数。",
+      "category": "数学",
+      "difficulty": "简单"
+    }
+  },
+  "layout": {
+    "status_bar": {
+      "line_width": 1,
+      "dashed": true
+    },
+    "body": [
+      {
+        "type": "section",
+        "title": "{category} · {difficulty}",
+        "icon": "book",
+        "children": [
+          {
+            "type": "text",
+            "field": "question",
+            "font": "noto_serif_bold",
+            "font_size": 14,
+            "align": "left",
+            "max_lines": 4
+          },
+          {
+            "type": "spacer",
+            "height": 8
+          },
+          {
+            "type": "list",
+            "field_template": "{options}",
+            "max_items": 4,
+            "font": "noto_sans",
+            "font_size": 12,
+            "numbered": false,
+            "spacing": 4
+          },
+          {
+            "type": "spacer",
+            "height": 12
+          },
+          {
+            "type": "separator",
+            "style": "dashed",
+            "width": 60
+          },
+          {
+            "type": "spacer",
+            "height": 8
+          },
+          {
+            "type": "text",
+            "field": "explanation",
+            "font": "noto_serif_light",
+            "font_size": 10,
+            "align": "left",
+            "max_lines": 6,
+            "prefix": "✓ "
+          }
+        ]
+      }
+    ],
+    "footer": {
+      "label": "错题本",
+      "dashed": true
+    }
+  },
+  "layout_overrides": {
+    "296x128": {
+      "body": [
+        {
+          "type": "text",
+          "field": "question",
+          "font": "noto_sans",
+          "font_size": 11,
+          "align": "left",
+          "max_lines": 2
+        },
+        {
+          "type": "spacer",
+          "height": 4
+        },
+        {
+          "type": "list",
+          "field_template": "{options}",
+          "max_items": 4,
+          "font": "noto_sans",
+          "font_size": 9,
+          "numbered": false,
+          "spacing": 2
+        }
+      ],
+      "footer": { "label": "错", "dashed": true, "height": 16 }
+    }
+  }
+}
